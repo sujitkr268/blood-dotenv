@@ -1,0 +1,12 @@
+.blood/
+target/
+_BLOOD_REF.md
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/blood_dotenv
+/blood-dotenv

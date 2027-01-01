@@ -1,0 +1,117 @@
+namespace blood_dotenv
+
+/// Parses `KEY=VALUE` lines from `.env` text, skipping blanks, `#` comments, and malformed lines.
+pub fn parse_dotenv(text: str) -> Map<str, str> {
+    let vars = Map.new<str, str>()
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let .Ok(eq) = try line.find("=") else { continue }
+        let key = line[0..eq].trim()
+        if key.is_empty() { continue }
+        let val = unquote(line[(eq + 1)..line.len()].trim())
+        vars.insert(key.clone(), move val)
+    }
+    vars
+}
+
+priv fn unquote(val: str) -> str {
+    let n = val.len()
+    if n >= 2 && ((val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'"))) {
+        return val[1..(n - 1)].clone()
+    }
+    val.clone()
+}
+
+/// CLI options for `blood-dotenv`.
+@derive(cli.Command)
+@cli.Command(name: "blood-dotenv", version: "0.1.0")
+pub struct Cli {
+    @cli.Command(positional: true, help: "Path to the .env file")
+    path: str,
+    @cli.Command(short: "k", help: "Print only the value for this key")
+    key: Option<str>,
+}
+
+/// Reads a `.env` file and prints either the requested key or all parsed pairs.
+pub fn run_cli(args: Cli) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let text = try {
+        std.sys.Fs.read_text(args.path)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("blood-dotenv: failed to read '$path': $kind")
+            return 1
+        }
+        std.Malformed { at } => {
+            std.sys.Stdio.eprintln("blood-dotenv: invalid UTF-8 in '${args.path}' at byte $at")
+            return 1
+        }
+    }
+    let vars = parse_dotenv(text)
+    if args.key is .Some(k) {
+        if vars.lookup(k) is .Some(v) {
+            std.sys.Stdio.write_out("$v\n")?
+            return 0
+        }
+        std.sys.Stdio.eprintln("blood-dotenv: key not found: $k")
+        return 1
+    }
+    vars.for_each { k, v =>
+        std.sys.Stdio.write_out("$k=$v\n")?
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let args = cli.parse<Cli>(std.os.args())?
+        run_cli(args)?
+    } catch {
+        std.sys.IoError { .. } => 1,
+        u => cli.report(u),
+    }
+}
+
+test "parses valid KEY=VALUE pairs via MemFs" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text(".env", "APP_NAME=blood-dotenv\nPORT=8080\nEMPTY=\n")?
+        let vars = parse_dotenv(std.sys.Fs.read_text(".env")?)
+        assert vars.len() == 3
+        assert (vars.lookup("APP_NAME") ?? "") == "blood-dotenv"
+        assert (vars.lookup("PORT") ?? "") == "8080"
+        assert (vars.lookup("EMPTY") ?? "x") == ""
+    }
+}
+
+test "ignores comments, blank lines, and malformed lines" {
+    provide { std.sys.MemFs } {
+        let content = "\n  # leading comment\nHOST = localhost \nBAD_LINE\n=missing_key\n\t# another\nMODE=prod\n"
+        std.sys.write_text(".env", content)?
+        let vars = parse_dotenv(std.sys.Fs.read_text(".env")?)
+        assert vars.len() == 2
+        assert (vars.lookup("HOST") ?? "") == "localhost"
+        assert (vars.lookup("MODE") ?? "") == "prod"
+    }
+}
+
+test "strips matching single and double quotes from values" {
+    provide { std.sys.MemFs } {
+        let content = "DQ=\"hello world\"\nSQ='  padded  '\nMISMATCH=\"nope'\nSINGLE_Q=\"\n"
+        std.sys.write_text(".env", content)?
+        let vars = parse_dotenv(std.sys.Fs.read_text(".env")?)
+        assert (vars.lookup("DQ") ?? "") == "hello world"
+        assert (vars.lookup("SQ") ?? "") == "  padded  "
+        assert (vars.lookup("MISMATCH") ?? "") == "\"nope'"
+        assert (vars.lookup("SINGLE_Q") ?? "") == "\""
+    }
+}
+
+test "cli prints key or exits non-zero on missing file or key" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text(".env", "PORT=8080\n")?
+        assert run_cli(Cli { path: ".env", key: .Some("PORT") })? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "8080\n"
+        assert run_cli(Cli { path: ".env", key: .Some("NOPE") })? == 1
+        assert run_cli(Cli { path: "missing.env", key: .None })? == 1
+    }
+}

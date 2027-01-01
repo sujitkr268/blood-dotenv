@@ -1,5 +1,7 @@
 # blood-dotenv
 
+[![HOL Blood scan](https://img.shields.io/endpoint?url=https%3A%2F%2Fhol.org%2Fapi%2Fregistry%2Fbadges%2Fblood%2Fawesome-blood-dotenv)](https://hol.org/registry/blood-lang/awesome-blood-dotenv/trust?utm_source=hol_marketplace&utm_medium=blood_badge&utm_campaign=blood&utm_content=awesome-blood-dotenv&utm_term=awesome_blood)
+
 A tiny, standalone `.env` file parser library and CLI demo written in the [Blood](https://blood-lang.org) programming language.
 
 ## Features
